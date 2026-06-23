@@ -1,0 +1,11 @@
+metric,value
+n_probes_before_filter,21727
+n_samples_total,984
+n_cd4_samples,499
+n_cd14_samples,485
+n_unique_individuals,524
+n_individuals_with_cd4_and_cd14,385
+n_batches,6
+n_missing_age,46
+n_missing_sex,0
+n_missing_batch,0

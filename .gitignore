@@ -1,0 +1,13 @@
+# Raw GEO data (large binary files, re-downloadable)
+data/raw/
+
+# Processed intermediate data (reproducible from script)
+data/processed/
+
+# R session files
+.Rhistory
+.RData
+.Rproj.user/
+
+# macOS
+.DS_Store
