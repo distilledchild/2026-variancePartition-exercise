@@ -11,3 +11,7 @@ data/processed/
 
 # macOS
 .DS_Store
+
+# User requested exclusions
+README.md
+
