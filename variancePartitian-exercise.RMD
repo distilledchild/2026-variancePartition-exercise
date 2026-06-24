@@ -256,7 +256,7 @@ If this file is absent, the R script reruns the full model. If it is present,
 the script reuses the cached result to avoid unnecessary repeated mixed-model
 fitting.
 
-<details>
+<details open>
 <summary>Session info</summary>
 
 ```{r session-info}

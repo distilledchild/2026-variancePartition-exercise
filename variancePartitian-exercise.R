@@ -494,9 +494,9 @@ model_sample_exclusion_summary <- tibble::tibble(
         "n_samples_used_for_model"
     ),
     value = c(
-        nrow(meta_model),
-        sum(!complete_model_samples),
-        sum(complete_model_samples)
+        as.character(nrow(meta_model)),
+        as.character(sum(!complete_model_samples)),
+        as.character(sum(complete_model_samples))
     )
 )
 
@@ -670,6 +670,11 @@ if (!exists("var_part_full")) {
     } else {
         message("No full run results found. Re-run Section 9 to generate the cached full result.")
     }
+}
+
+# Load filtered feature annotation if Section 10 is run in a fresh R session.
+if (!exists("feat_filt")) {
+    feat_filt <- readRDS("data/processed/immvar_feature_annotation_filtered.rds")
 }
 
 if (exists("var_part_full")) {

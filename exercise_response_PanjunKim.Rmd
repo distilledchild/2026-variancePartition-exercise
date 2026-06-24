@@ -39,6 +39,7 @@ qc_summary <- read.csv("results/tables/immvar_qc_summary.csv")
 model_summary <- read.csv("results/tables/immvar_model_sample_exclusion_summary.csv")
 transform_summary <- read.csv("results/tables/immvar_expression_transform_summary.csv")
 var_summary <- read.csv("results/tables/immvar_variance_component_summary.csv")
+full_metadata <- readRDS("results/tables/immvar_variancePartition_full_metadata.rds")
 top_cell_type <- read.csv("results/tables/immvar_top20_genes_by_cell_type.csv")
 top_sex <- read.csv("results/tables/immvar_top20_genes_by_sex.csv")
 
@@ -51,6 +52,7 @@ report_metrics <- data.frame(
     "Samples before model filtering",
     "Samples used in model",
     "Probes before filtering",
+    "Probes used in model",
     "Expression transform"
   ),
   value = c(
@@ -59,6 +61,7 @@ report_metrics <- data.frame(
     fmt_number(as.numeric(get_metric(qc_summary, "n_samples_total"))),
     fmt_number(as.numeric(get_metric(model_summary, "n_samples_used_for_model"))),
     fmt_number(as.numeric(get_metric(qc_summary, "n_probes_before_filter"))),
+    fmt_number(as.numeric(full_metadata$n_model_probes)),
     as.character(get_metric(transform_summary, "analysis_transform"))
   )
 )
@@ -173,6 +176,14 @@ detectable median fraction of variation, 5.18%. Age, sex, and batch had low
 genome-wide median variance, although specific genes still showed strong
 component-specific patterns.
 
+The PCA result also supported this interpretation: the first principal component
+separated CD4+ T cells from CD14+ monocytes, consistent with cell type being the
+largest modeled source of expression variation.
+
+```{r pca-celltype, fig.cap="PCA of expression colored by cell type."}
+knitr::include_graphics("results/figures/immvar_pca_celltype.png")
+```
+
 ```{r variance-summary}
 knitr::kable(var_summary_display, caption = "Variance component summary")
 ```
@@ -206,6 +217,11 @@ unmodeled biology, cell-state differences, interaction effects, or probe-level
 technical variation.
 
 # 4. How I would apply this framework
+
+My biological question would be: in asthma or allergic disease, how much airway
+or immune gene expression heterogeneity is driven by disease phenotype and
+environmental exposure, compared with cell composition, donor baseline
+differences, and technical batch?
 
 I would apply this framework to a multi-omic asthma or allergic disease cohort,
 which aligns well with the Bunyavanich Lab's focus on clinical phenotypes,
