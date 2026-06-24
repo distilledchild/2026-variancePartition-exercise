@@ -3,9 +3,34 @@ library(Biobase)
 library(variancePartition)
 library(tidyverse)
 
-getwd()
-setwd("/Users/pete/Desktop/playground/variancePartitian-exercise")
-getwd()
+get_script_dir <- function() {
+    script_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+    if (length(script_arg) > 0) {
+        script_path <- sub("^--file=", "", script_arg[[1]])
+        return(dirname(normalizePath(script_path, mustWork = TRUE)))
+    }
+
+    frame_files <- vapply(sys.frames(), function(frame) {
+        if (!is.null(frame$ofile)) {
+            frame$ofile
+        } else {
+            NA_character_
+        }
+    }, character(1))
+    frame_files <- frame_files[!is.na(frame_files)]
+    if (length(frame_files) > 0) {
+        return(dirname(normalizePath(frame_files[[1]], mustWork = TRUE)))
+    }
+
+    if (file.exists("variancePartitian-exercise.R")) {
+        return(getwd())
+    }
+
+    stop("Run this script from the variancePartitian-exercise project directory.")
+}
+
+project_dir <- get_script_dir()
+setwd(project_dir)
 
 # create directory
 dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
@@ -163,13 +188,24 @@ meta_cd14_clean %>%
 # ARE THEY IDENTICAL IN THEIR ROW NAMES and order?
 stopifnot(identical(rownames(expr_cd4), rownames(expr_cd14)))
 
-expr_all <- cbind(expr_cd4, expr_cd14)
+expr_all_raw <- cbind(expr_cd4, expr_cd14)
 
 meta_all <- bind_rows(meta_cd4_clean, meta_cd14_clean) %>%
     as.data.frame()
 
 rownames(meta_all) <- meta_all$sample_id
-meta_all <- meta_all[colnames(expr_all), , drop = FALSE]
+meta_all <- meta_all[colnames(expr_all_raw), , drop = FALSE]
+
+stopifnot(identical(colnames(expr_all_raw), rownames(meta_all)))
+stopifnot(all(is.finite(expr_all_raw)))
+
+# GEO reports the submitted matrix as RMA-normalized output on a 2^ scale.
+# Convert to log2 scale before QC, PCA, and variancePartition modeling.
+# A very small number of background-corrected values are < 1, so floor them
+# at 1 before log2 transformation and report how many were affected.
+n_expr_values_below_one <- sum(expr_all_raw < 1)
+fraction_expr_values_below_one <- n_expr_values_below_one / length(expr_all_raw)
+expr_all <- log2(pmax(expr_all_raw, 1))
 
 stopifnot(identical(colnames(expr_all), rownames(meta_all)))
 stopifnot(all(is.finite(expr_all)))
@@ -240,6 +276,8 @@ feat_all %>%
 write_csv(meta_all, "data/processed/immvar_sample_metadata_clean.csv")
 write_csv(feat_all, "data/processed/immvar_feature_annotation_clean.csv")
 
+saveRDS(expr_all_raw, "data/processed/immvar_expression_all_raw_2scale.rds")
+saveRDS(expr_all, "data/processed/immvar_expression_all_log2.rds")
 saveRDS(expr_all, "data/processed/immvar_expression_all.rds")
 saveRDS(meta_all, "data/processed/immvar_sample_metadata_clean.rds")
 saveRDS(feat_all, "data/processed/immvar_feature_annotation_clean.rds")
@@ -259,24 +297,46 @@ qc_summary <- tibble::tibble(
         "n_batches",
         "n_missing_age",
         "n_missing_sex",
-        "n_missing_batch"
+        "n_missing_batch",
+        "n_expression_values_below_one_before_log2",
+        "fraction_expression_values_below_one_before_log2"
     ),
     value = c(
-        nrow(expr_all),
-        ncol(expr_all),
-        sum(meta_all$cell_type == "CD4_T_cell"),
-        sum(meta_all$cell_type == "CD14_monocyte"),
-        length(unique(meta_all$individual_id)),
-        sum(individual_cell_counts$CD4_T_cell > 0 & individual_cell_counts$CD14_monocyte > 0),
-        length(unique(meta_all$batch)),
-        sum(is.na(meta_all$age)),
-        sum(is.na(meta_all$sex)),
-        sum(is.na(meta_all$batch))
+        as.character(nrow(expr_all)),
+        as.character(ncol(expr_all)),
+        as.character(sum(meta_all$cell_type == "CD4_T_cell")),
+        as.character(sum(meta_all$cell_type == "CD14_monocyte")),
+        as.character(length(unique(meta_all$individual_id))),
+        as.character(sum(individual_cell_counts$CD4_T_cell > 0 & individual_cell_counts$CD14_monocyte > 0)),
+        as.character(length(unique(meta_all$batch))),
+        as.character(sum(is.na(meta_all$age))),
+        as.character(sum(is.na(meta_all$sex))),
+        as.character(sum(is.na(meta_all$batch))),
+        as.character(n_expr_values_below_one),
+        sprintf("%.6f", fraction_expr_values_below_one)
     )
 )
 
 qc_summary
 write_csv(qc_summary, "results/tables/immvar_qc_summary.csv")
+
+expression_transform_summary <- tibble::tibble(
+    metric = c(
+        "source_scale",
+        "analysis_transform",
+        "values_below_one_before_log2",
+        "fraction_values_below_one_before_log2"
+    ),
+    value = c(
+        "GEO RMA output on 2^ scale",
+        "log2(pmax(raw_value, 1))",
+        as.character(n_expr_values_below_one),
+        sprintf("%.6f", fraction_expr_values_below_one)
+    )
+)
+
+expression_transform_summary
+write_csv(expression_transform_summary, "results/tables/immvar_expression_transform_summary.csv")
 
 expr_distribution_summary <- tibble::tibble(
     statistic = c("min", "q1", "median", "mean", "q3", "max"),
@@ -290,26 +350,34 @@ write_csv(expr_distribution_summary, "results/tables/immvar_expression_distribut
 # 5b. QC Visualizations
 ###################################################################
 
-# 5b-1. Density plot of expression values (all samples overlaid)
+# 5b-1. Density plot of log2 expression values (all samples overlaid)
+density_list <- lapply(seq_len(ncol(expr_all)), function(i) density(expr_all[, i]))
+density_ymax <- max(vapply(density_list, function(d) max(d$y), numeric(1)))
+density_xlim <- range(vapply(density_list, function(d) range(d$x), numeric(2)))
+
 pdf("results/figures/immvar_expression_density.pdf", width = 8, height = 5)
-plot(density(expr_all[, 1]),
+plot(density_list[[1]],
     col = adjustcolor("grey50", 0.3), lwd = 0.3,
-    main = "Expression Density per Sample (GEO normalized matrix)",
-    xlab = "Normalized expression value", ylim = c(0, 0.8)
+    main = "Log2 Expression Density per Sample",
+    xlab = "log2 normalized expression",
+    xlim = density_xlim,
+    ylim = c(0, density_ymax * 1.05)
 )
-for (i in 2:ncol(expr_all)) {
-    lines(density(expr_all[, i]), col = adjustcolor("grey50", 0.3), lwd = 0.3)
+for (i in 2:length(density_list)) {
+    lines(density_list[[i]], col = adjustcolor("grey50", 0.3), lwd = 0.3)
 }
 dev.off()
 
 png("results/figures/immvar_expression_density.png", width = 1600, height = 1000, res = 200)
-plot(density(expr_all[, 1]),
+plot(density_list[[1]],
     col = adjustcolor("grey50", 0.3), lwd = 0.3,
-    main = "Expression Density per Sample (GEO normalized matrix)",
-    xlab = "Normalized expression value", ylim = c(0, 0.8)
+    main = "Log2 Expression Density per Sample",
+    xlab = "log2 normalized expression",
+    xlim = density_xlim,
+    ylim = c(0, density_ymax * 1.05)
 )
-for (i in 2:ncol(expr_all)) {
-    lines(density(expr_all[, i]), col = adjustcolor("grey50", 0.3), lwd = 0.3)
+for (i in 2:length(density_list)) {
+    lines(density_list[[i]], col = adjustcolor("grey50", 0.3), lwd = 0.3)
 }
 dev.off()
 
@@ -365,3 +433,308 @@ p_batch_box <- ggplot(sample_medians, aes(x = batch, y = median_expr, fill = cel
 
 ggsave("results/figures/immvar_batch_median_boxplot.pdf", p_batch_box, width = 8, height = 5)
 ggsave("results/figures/immvar_batch_median_boxplot.png", p_batch_box, width = 8, height = 5, dpi = 200)
+
+###################################################################
+# 6. Filter expression matrix for variancePartition
+# input: expr_all, feat_all
+# output: expr_filt, feat_filt
+###################################################################
+# expr_all is the log2-transformed analysis matrix created from the GEO
+# 2^ scale matrix in Section 2. Here we remove probes with zero or
+# non-finite variance, which cannot contribute to variance decomposition.
+
+# 6-1. Check variance of each probe in the log2 analysis matrix.
+probe_variance <- apply(expr_all, 1, var, na.rm = TRUE)
+keep_probes <- is.finite(probe_variance) & probe_variance > 0 # logical index vector
+keep_probes %>% head(3)
+# 7896740 7896742 7896744
+#    TRUE    TRUE    TRUE
+
+table(keep_probes) # 21727
+
+# 6-2. filter by probe_id (explicit join, safe for tibbles)
+kept_probe_ids <- names(keep_probes)[keep_probes]
+expr_filt <- expr_all[kept_probe_ids, , drop = FALSE]
+feat_filt <- feat_all %>% filter(probe_id %in% kept_probe_ids)
+
+stopifnot(identical(rownames(expr_filt), feat_filt$probe_id))
+stopifnot(identical(colnames(expr_filt), rownames(meta_all)))
+
+saveRDS(expr_filt, "data/processed/immvar_expression_filtered.rds")
+saveRDS(feat_filt, "data/processed/immvar_feature_annotation_filtered.rds")
+
+###################################################################
+# 7. Prepare variancePartition model input (model-ready preprocessing)
+###################################################################
+# Model design follows the paper logic: estimate how much expression
+# variation is explained by cell type, individual, sex, age, and batch.
+# variancePartition expects categorical variance components to be modeled
+# consistently as random effects; age stays fixed because it is continuous.
+
+# 7-1. Set metadata types for the model.
+meta_model <- meta_all %>%
+    mutate(
+        individual_id = factor(individual_id), # categorical variable
+        batch = factor(batch), # categorical variable
+        cell_type = factor(cell_type), # categorical variable
+        sex = factor(sex), # categorical variable
+        age = as.numeric(age) # continuous variable
+    )
+# 7-2. setting variables used for model
+model_variables <- c("individual_id", "batch", "cell_type", "sex", "age")
+
+# 7-3. removing samples with missing values in model variables
+complete_model_samples <- complete.cases(meta_model[, model_variables])
+
+# summary
+model_sample_exclusion_summary <- tibble::tibble(
+    metric = c(
+        "n_samples_before_model_filter",
+        "n_samples_excluded_missing_model_covariates",
+        "n_samples_used_for_model"
+    ),
+    value = c(
+        nrow(meta_model),
+        sum(!complete_model_samples),
+        sum(complete_model_samples)
+    )
+)
+
+model_sample_exclusion_summary
+# 1 n_samples_before_model_filter                 984
+# 2 n_samples_excluded_missing_model_covariates    46
+# 3 n_samples_used_for_model                      938
+
+write_csv(model_sample_exclusion_summary, "results/tables/immvar_model_sample_exclusion_summary.csv")
+
+# 7-4. getting Objs for model(expr_model & meta_model)!!
+expr_model <- expr_filt[, complete_model_samples, drop = FALSE]
+meta_model <- meta_model[complete_model_samples, , drop = FALSE] %>%
+    droplevels() # dropping levels for cell_type, sex, batch, individual_id to remove unused levels
+
+saveRDS(expr_model, "data/processed/immvar_expression_model_input.rds")
+saveRDS(meta_model, "data/processed/immvar_sample_metadata_model_input.rds")
+
+# 7-5. checking order, variables, NA in Objs.
+stopifnot(identical(colnames(expr_model), rownames(meta_model))) # order check
+stopifnot(all(c("individual_id", "batch", "cell_type", "sex", "age") %in% colnames(meta_model))) # variable check
+stopifnot(!anyNA(meta_model[, model_variables])) # NA check
+
+# 7-6. Setting model.
+# NOTE: cell_type and sex each have only 2 levels. Random effect variance
+# estimates from 2 levels are imprecise (effectively 1 degree of freedom),
+# but variancePartition (Hoffman & Schadt 2016) explicitly supports this
+# and the ImmVar paper uses the same approach. Mention this limitation in
+# the final report.
+form <- ~ age + (1 | cell_type) + (1 | sex) + (1 | batch) + (1 | individual_id)
+
+form
+summary(meta_model[, c("cell_type", "sex", "age", "batch", "individual_id")])
+
+#          cell_type       sex           age       batch    individual_id
+#  CD4_T_cell   :453   Female:541   Min.   : 9.0   1:151   IGTB125 :  6
+#  CD14_monocyte:485   Male  :397   1st Qu.:22.0   2: 60   IGTB126 :  5
+#                                   Median :27.0   3:167   IGTB10  :  4
+#                                   Mean   :30.3   4:247   IGTB1021:  4
+#                                   3rd Qu.:38.0   5:197   IGTB1037:  4
+#                                   Max.   :56.0   6:116   IGTB107 :  4
+#                                                          (Other) :911
+
+###################################################################
+# 8. Test-run variancePartition on a small probe subset
+###################################################################
+# Use a small subset first to check that the model is valid before
+# running the full 21k-probe analysis.
+
+# Compatibility patch for variancePartition 1.38.1 with lme4 2.0.x.
+# lme4::findbars() now warns because it moved to reformulas, and
+# variancePartition treats the warning as an initial model failure.
+
+# func3:
+# Detect whether a formula contains random-effect terms such as (1 | batch).
+patched_is_mixed_model_formula <- function(formula) {
+    length(reformulas::findbars(stats::as.formula(formula))) > 0
+}
+
+# func4:
+# Replace variancePartition's internal mixed-model detector with the compatible version above.
+patch_variancepartition_lme4_compat <- function() {
+    if (!requireNamespace("reformulas", quietly = TRUE)) {
+        return(invisible(FALSE))
+    }
+
+    vp_ns <- asNamespace("variancePartition")
+    patched_fun <- patched_is_mixed_model_formula
+    environment(patched_fun) <- vp_ns
+
+    unlockBinding(".isMixedModelFormula", vp_ns)
+    assign(".isMixedModelFormula", patched_fun, envir = vp_ns)
+    lockBinding(".isMixedModelFormula", vp_ns)
+
+    invisible(TRUE)
+}
+
+patch_variancepartition_lme4_compat()
+
+# Keep the test subset reproducible across reruns.
+set.seed(20260623)
+n_test_probes <- min(200, nrow(expr_model))
+test_probe_ids <- sample(rownames(expr_model), n_test_probes)
+
+var_part_test <- fitExtractVarPartModel(
+    expr_model[test_probe_ids, , drop = FALSE],
+    form,
+    meta_model
+)
+
+var_part_test %>% head()
+
+# PDF
+pdf("results/figures/immvar_variancePartition_test_plot.pdf", width = 8, height = 5)
+print(plotVarPart(sortCols(var_part_test)))
+dev.off()
+
+# PNG
+png("results/figures/immvar_variancePartition_test_plot.png", width = 1600, height = 1000, res = 200)
+print(plotVarPart(sortCols(var_part_test)))
+dev.off()
+
+saveRDS(var_part_test, "results/tables/immvar_variancePartition_test.rds")
+
+###################################################################
+# 9. Full variancePartition run
+###################################################################
+# Run the full analysis automatically if the cached result is absent or stale.
+# This may take time.
+
+analysis_cache_version <- "log2_pmax1_v1"
+full_result_path <- "results/tables/immvar_variancePartition_full.rds"
+full_cache_metadata_path <- "results/tables/immvar_variancePartition_full_metadata.rds"
+
+full_cache_metadata <- if (file.exists(full_cache_metadata_path)) {
+    tryCatch(readRDS(full_cache_metadata_path), error = function(e) NULL)
+} else {
+    NULL
+}
+
+full_cache_is_current <- file.exists(full_result_path) &&
+    !is.null(full_cache_metadata) &&
+    identical(full_cache_metadata$analysis_cache_version, analysis_cache_version)
+
+RUN_FULL_VARPART <- !full_cache_is_current
+
+if (RUN_FULL_VARPART) {
+    message("No current cached full variancePartition result found; running full model.")
+    var_part_full <- fitExtractVarPartModel(expr_model, form, meta_model)
+
+    var_part_full_df <- as.data.frame(var_part_full) %>%
+        tibble::rownames_to_column("probe_id") %>%
+        left_join(
+            feat_filt %>% select(probe_id, gene_symbol, chromosome, category),
+            by = "probe_id"
+        )
+
+    write_csv(var_part_full_df, "results/tables/immvar_variancePartition_full.csv")
+    saveRDS(var_part_full, full_result_path)
+    saveRDS(
+        list(
+            analysis_cache_version = analysis_cache_version,
+            expression_transform = "log2(pmax(raw_value, 1))",
+            n_expr_values_below_one = n_expr_values_below_one,
+            fraction_expr_values_below_one = fraction_expr_values_below_one,
+            n_model_probes = nrow(expr_model),
+            n_model_samples = ncol(expr_model)
+        ),
+        full_cache_metadata_path
+    )
+
+    # 9-1. Overall variance partition violin plot
+    pdf("results/figures/immvar_variancePartition_full_plot.pdf", width = 8, height = 5)
+    print(plotVarPart(sortCols(var_part_full)))
+    dev.off()
+
+    png("results/figures/immvar_variancePartition_full_plot.png", width = 1600, height = 1000, res = 200)
+    print(plotVarPart(sortCols(var_part_full)))
+    dev.off()
+} else {
+    message("Using current cached full variancePartition result.")
+}
+
+###################################################################
+# 10. Interpret variancePartition results
+###################################################################
+# Load saved results if not in memory (e.g. restarting after full run)
+if (!exists("var_part_full")) {
+    if (file.exists(full_result_path)) {
+        var_part_full <- readRDS(full_result_path)
+    } else {
+        message("No full run results found. Re-run Section 9 to generate the cached full result.")
+    }
+}
+
+if (exists("var_part_full")) {
+    # 10-1. Median variance explained by each component
+    var_components <- c("age", "cell_type", "sex", "batch", "individual_id", "Residuals")
+    median_var <- apply(var_part_full[, var_components], 2, median)
+    mean_var <- apply(var_part_full[, var_components], 2, mean)
+
+    variance_summary <- tibble::tibble(
+        component = var_components,
+        median_pct = round(median_var * 100, 2),
+        mean_pct = round(mean_var * 100, 2)
+    ) %>% arrange(desc(median_pct))
+
+    variance_summary
+    write_csv(variance_summary, "results/tables/immvar_variance_component_summary.csv")
+
+    # 10-2. Top 20 genes by each variance component
+    if (!exists("var_part_full_df")) {
+        var_part_full_df <- as.data.frame(var_part_full) %>%
+            tibble::rownames_to_column("probe_id") %>%
+            left_join(
+                feat_filt %>% select(probe_id, gene_symbol, chromosome, category),
+                by = "probe_id"
+            )
+    }
+
+    for (comp in c("cell_type", "individual_id", "batch", "sex", "age")) {
+        top_genes <- var_part_full_df %>%
+            arrange(desc(.data[[comp]])) %>%
+            select(probe_id, gene_symbol, chromosome, all_of(comp)) %>%
+            head(20)
+
+        cat("\n=== Top 20 genes by", comp, "===\n")
+        print(top_genes)
+
+        write_csv(
+            top_genes,
+            paste0("results/tables/immvar_top20_genes_by_", comp, ".csv")
+        )
+    }
+
+    # 10-3. Violin plot per component (individual panels)
+    var_long <- var_part_full_df %>%
+        select(probe_id, gene_symbol, all_of(var_components)) %>%
+        tidyr::pivot_longer(
+            cols = all_of(var_components),
+            names_to = "component",
+            values_to = "variance_fraction"
+        )
+
+    p_violin <- ggplot(var_long, aes(
+        x = reorder(component, -variance_fraction, FUN = median),
+        y = variance_fraction
+    )) +
+        geom_violin(fill = "steelblue", alpha = 0.7) +
+        geom_boxplot(width = 0.1, outlier.size = 0.5) +
+        labs(
+            title = "Variance Explained by Each Component (ImmVar, all probes)",
+            x = "Component",
+            y = "Fraction of Variance Explained"
+        ) +
+        theme_minimal(base_size = 13) +
+        theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+    ggsave("results/figures/immvar_variance_violin_all.pdf", p_violin, width = 8, height = 5)
+    ggsave("results/figures/immvar_variance_violin_all.png", p_violin, width = 8, height = 5, dpi = 200)
+}

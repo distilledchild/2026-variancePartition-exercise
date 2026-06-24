@@ -9,3 +9,5 @@ n_batches,6
 n_missing_age,46
 n_missing_sex,0
 n_missing_batch,0
+n_expression_values_below_one_before_log2,1220
+fraction_expression_values_below_one_before_log2,0.000057

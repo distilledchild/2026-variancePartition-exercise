@@ -1,0 +1,5 @@
+metric,value
+source_scale,GEO RMA output on 2^ scale
+analysis_transform,"log2(pmax(raw_value, 1))"
+values_below_one_before_log2,1220
+fraction_values_below_one_before_log2,0.000057

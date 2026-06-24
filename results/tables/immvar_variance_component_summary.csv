@@ -1,0 +1,7 @@
+component,median_pct,mean_pct
+cell_type,48.52,47.16
+Residuals,43.71,44.46
+individual_id,5.18,7.99
+age,0.04,0.15
+sex,0,0.22
+batch,0,0.02

@@ -1,0 +1,266 @@
+---
+title: "variancePartition Exercise - ImmVar Dataset"
+author: "Panjun Kim"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    theme: readable
+---
+
+```{r setup, include=FALSE}
+analysis_dir <- dirname(normalizePath(knitr::current_input(dir = TRUE), mustWork = TRUE))
+knitr::opts_knit$set(root.dir = analysis_dir)
+setwd(analysis_dir)
+options(scipen = 999)
+
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  out.width = "92%"
+)
+
+fmt_pct <- function(x) sprintf("%.2f%%", x)
+fmt_report_number <- function(x) {
+  vapply(x, function(value) {
+    if (is.na(value)) {
+      return(NA_character_)
+    }
+
+    if (abs(value - round(value)) < 1e-10) {
+      return(format(round(value), big.mark = ",", scientific = FALSE, trim = TRUE))
+    }
+
+    if (abs(value) < 0.001) {
+      formatted <- format(value, scientific = FALSE, nsmall = 6, trim = TRUE)
+    } else {
+      formatted <- format(round(value, 4), scientific = FALSE, trim = TRUE)
+    }
+
+    sub("\\.$", "", sub("0+$", "", formatted))
+  }, character(1))
+}
+
+format_metric_table <- function(tbl) {
+  display_tbl <- tbl
+  display_tbl$value <- fmt_report_number(as.numeric(display_tbl$value))
+  display_tbl
+}
+
+format_transform_table <- function(tbl) {
+  display_tbl <- tbl
+  numeric_rows <- grepl("values_below_one|fraction_values", display_tbl$metric)
+  display_tbl$value[numeric_rows] <- fmt_report_number(as.numeric(display_tbl$value[numeric_rows]))
+  display_tbl
+}
+
+qc_summary <- read.csv("results/tables/immvar_qc_summary.csv")
+transform_summary <- read.csv("results/tables/immvar_expression_transform_summary.csv")
+expr_summary <- read.csv("results/tables/immvar_expression_distribution_summary.csv")
+model_summary <- read.csv("results/tables/immvar_model_sample_exclusion_summary.csv")
+var_summary <- read.csv("results/tables/immvar_variance_component_summary.csv")
+
+top_cell_type <- head(read.csv("results/tables/immvar_top20_genes_by_cell_type.csv"), 10)
+top_individual <- head(read.csv("results/tables/immvar_top20_genes_by_individual_id.csv"), 10)
+top_sex <- head(read.csv("results/tables/immvar_top20_genes_by_sex.csv"), 10)
+
+get_metric <- function(tbl, name) tbl$value[tbl$metric == name][1]
+```
+
+# Objective
+
+This analysis applies the `variancePartition` framework to the ImmVar gene
+expression dataset to estimate how much expression variation is attributable to
+cell type, donor identity, age, sex, batch, and residual variation.
+
+The goal is not to overinterpret individual genes, but to use the model as a
+structured way to ask which biological and technical factors explain variation
+across samples.
+
+# Data
+
+The analysis uses GEO series `GSE56033` and `GSE56034`, corresponding to CD4+
+T cells and CD14+ monocytes from the ImmVar study. The data are microarray
+expression matrices from the Affymetrix HuGene-1.0-ST platform.
+
+```{r data-summary}
+knitr::kable(format_metric_table(qc_summary), caption = "Dataset and QC summary")
+```
+
+The GEO metadata describes the submitted expression matrix as processed using
+an RMA workflow and exported on a 2^ scale. Before QC, PCA, and
+variancePartition modeling, I converted the expression matrix to log2 scale
+using `log2(pmax(raw_value, 1))`. Values below 1 were floored to 1 before the
+log2 transform because log2 is undefined for zero or negative values.
+
+```{r transform-summary}
+knitr::kable(format_transform_table(transform_summary), caption = "Expression scale transformation")
+```
+
+```{r expression-summary}
+knitr::kable(
+  format_metric_table(expr_summary),
+  caption = "Log2 expression value distribution after transformation"
+)
+```
+
+# Analysis Workflow
+
+The full reproducible analysis is implemented in:
+
+```text
+variancePartitian-exercise.R
+```
+
+The script performs the following steps:
+
+1. Load CD4 and CD14 ImmVar GEO data.
+2. Clean sample metadata, including `sample_id`, `individual_id`, `age`, `sex`,
+   `batch`, and `cell_type`.
+3. Combine CD4 and CD14 expression matrices by shared probe IDs.
+4. Convert the GEO 2^ scale expression matrix to log2 scale.
+5. Clean probe annotation.
+6. Run basic QC and exploratory plots.
+7. Filter probes with non-finite or zero variance.
+8. Prepare model-ready expression and metadata objects.
+9. Run a small variancePartition test model.
+10. Run the full variancePartition model and save the results.
+
+The model formula used for the full analysis was:
+
+```text
+~ age + (1 | cell_type) + (1 | sex) + (1 | batch) + (1 | individual_id)
+```
+
+Age was modeled as a numeric covariate, while cell type, sex, batch, and donor
+identity were modeled as random-effect variance components.
+
+# QC Results
+
+```{r model-summary}
+knitr::kable(format_metric_table(model_summary), caption = "Model sample inclusion summary")
+```
+
+Forty-six samples were excluded from the model because they were missing one or
+more required model covariates, leaving `r get_metric(model_summary, "n_samples_used_for_model")`
+samples for the final variancePartition analysis.
+
+```{r qc-density}
+knitr::include_graphics("results/figures/immvar_expression_density.png")
+```
+
+```{r qc-pca-celltype}
+knitr::include_graphics("results/figures/immvar_pca_celltype.png")
+```
+
+```{r qc-pca-batch}
+knitr::include_graphics("results/figures/immvar_pca_batch.png")
+```
+
+# Variance Partitioning Results
+
+Across filtered probes, cell type explained the largest median fraction of gene
+expression variance. Residual variance was also substantial, indicating that a
+large fraction of expression variation remains unexplained by the modeled
+covariates. Donor identity explained a smaller but non-negligible fraction of
+variation. Age, sex, and batch explained low median variance across all probes,
+although specific genes can still show strong association with sex or other
+covariates.
+
+```{r var-summary}
+var_summary_display <- var_summary
+var_summary_display$median_pct <- fmt_pct(var_summary_display$median_pct)
+var_summary_display$mean_pct <- fmt_pct(var_summary_display$mean_pct)
+knitr::kable(var_summary_display, caption = "Variance component summary")
+```
+
+```{r var-plot}
+knitr::include_graphics("results/figures/immvar_variancePartition_full_plot.png")
+```
+
+```{r var-violin}
+knitr::include_graphics("results/figures/immvar_variance_violin_all.png")
+```
+
+# Biological Interpretation
+
+The strongest result is that cell type is a major driver of gene expression
+variation in this dataset. This is biologically expected because CD4+ T cells
+and CD14+ monocytes represent distinct immune cell lineages with different
+transcriptional programs.
+
+The top cell-type-driven genes include immune and myeloid-associated genes
+such as `S100A9`, `CSF3R`, `PILRA`, `NLRP12`, `TYROBP`, `CD33`, `FCN1`, and
+`CD68`. This supports the interpretation that the model is capturing real
+biological differences between immune cell types, especially the contrast
+between T cells and monocytes.
+
+```{r top-cell-type}
+knitr::kable(top_cell_type, caption = "Top genes by cell-type variance component")
+```
+
+Donor identity explained a modest median fraction of expression variance. This
+suggests that person-to-person differences contribute to expression variation,
+but are not the dominant global source after accounting for the large CD4 vs
+CD14 cell-type contrast.
+
+```{r top-individual}
+knitr::kable(top_individual, caption = "Top genes by donor identity variance component")
+```
+
+Sex had low median variance genome-wide, but the top sex-associated variance
+components were concentrated among Y-chromosome genes, including `RPS4Y1`,
+`KDM5D`, `ZFY`, `UTY`, and `DDX3Y`. This provides a useful positive-control
+signal: even when the median effect is low, variancePartition can highlight
+genes where a specific covariate is biologically meaningful.
+
+```{r top-sex}
+knitr::kable(top_sex, caption = "Top genes by sex variance component")
+```
+
+# Application to a Biological Question
+
+I would apply this framework to study heterogeneity in immune response among
+patients with allergic or inflammatory disease. For example, in a dataset with
+gene expression measured across immune cell types, disease status, treatment
+exposure, age, sex, batch, and donor identity, variancePartition could separate
+how much variation is explained by:
+
+1. immune cell type,
+2. patient-to-patient baseline differences,
+3. disease phenotype,
+4. treatment or exposure,
+5. technical batch effects,
+6. residual variation.
+
+This would help distinguish broad cellular identity effects from disease- or
+treatment-related transcriptional signals. It would also help prioritize genes
+whose variation is driven by a biological factor of interest rather than by
+technical batch or uncontrolled residual variation.
+
+# Reproducibility
+
+The full analysis script saves intermediate objects, tables, and figures under
+`data/processed`, `results/tables`, and `results/figures`. The full
+variancePartition result is cached as:
+
+```text
+results/tables/immvar_variancePartition_full.rds
+```
+
+If this file is absent, the R script reruns the full model. If it is present,
+the script reuses the cached result to avoid unnecessary repeated mixed-model
+fitting.
+
+<details>
+<summary>Session info</summary>
+
+```{r session-info}
+sessionInfo()
+```
+
+</details>

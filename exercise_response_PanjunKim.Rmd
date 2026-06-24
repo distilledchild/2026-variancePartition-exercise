@@ -1,0 +1,254 @@
+---
+title: "variancePartition Exercise Response: ImmVar Dataset"
+author: "Panjun Kim"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: false
+    theme: readable
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+analysis_dir <- dirname(normalizePath(knitr::current_input(dir = TRUE), mustWork = TRUE))
+knitr::opts_knit$set(root.dir = analysis_dir)
+setwd(analysis_dir)
+options(scipen = 999)
+
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  out.width = "96%"
+)
+
+fmt_pct <- function(x) sprintf("%.2f%%", x)
+
+fmt_number <- function(x) {
+  vapply(x, function(value) {
+    if (is.na(value)) return(NA_character_)
+    if (abs(value - round(value)) < 1e-10) {
+      return(format(round(value), big.mark = ",", scientific = FALSE, trim = TRUE))
+    }
+    format(round(value, 4), scientific = FALSE, trim = TRUE)
+  }, character(1))
+}
+
+qc_summary <- read.csv("results/tables/immvar_qc_summary.csv")
+model_summary <- read.csv("results/tables/immvar_model_sample_exclusion_summary.csv")
+transform_summary <- read.csv("results/tables/immvar_expression_transform_summary.csv")
+var_summary <- read.csv("results/tables/immvar_variance_component_summary.csv")
+top_cell_type <- read.csv("results/tables/immvar_top20_genes_by_cell_type.csv")
+top_sex <- read.csv("results/tables/immvar_top20_genes_by_sex.csv")
+
+get_metric <- function(tbl, metric) tbl$value[tbl$metric == metric][1]
+
+report_metrics <- data.frame(
+  metric = c(
+    "Data source",
+    "Platform",
+    "Samples before model filtering",
+    "Samples used in model",
+    "Probes before filtering",
+    "Expression transform"
+  ),
+  value = c(
+    "GSE56033 CD4+ T cells; GSE56034 CD14+ monocytes",
+    "GPL6244 Affymetrix HuGene-1.0-ST microarray",
+    fmt_number(as.numeric(get_metric(qc_summary, "n_samples_total"))),
+    fmt_number(as.numeric(get_metric(model_summary, "n_samples_used_for_model"))),
+    fmt_number(as.numeric(get_metric(qc_summary, "n_probes_before_filter"))),
+    as.character(get_metric(transform_summary, "analysis_transform"))
+  )
+)
+
+var_summary_display <- var_summary
+var_summary_display$median_pct <- fmt_pct(var_summary_display$median_pct)
+var_summary_display$mean_pct <- fmt_pct(var_summary_display$mean_pct)
+names(var_summary_display) <- c("Component", "Median variance", "Mean variance")
+
+cell_type_examples <- paste(head(na.omit(unique(top_cell_type$gene_symbol)), 8), collapse = ", ")
+sex_examples <- paste(head(na.omit(unique(top_sex$gene_symbol)), 8), collapse = ", ")
+```
+
+<style>
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  color: #1f2933;
+  line-height: 1.45;
+  max-width: 850px;
+}
+h1, h2, h3 {
+  color: #18212f;
+}
+h1.title {
+  font-size: 28px;
+  margin-bottom: 0.2em;
+}
+h1 {
+  font-size: 22px;
+  margin-top: 1.35em;
+}
+h2 {
+  font-size: 17px;
+  margin-top: 1em;
+}
+p, li {
+  font-size: 12.5px;
+}
+table {
+  font-size: 11px;
+  width: 100%;
+}
+th, td {
+  padding: 4px 6px !important;
+}
+pre, code {
+  font-size: 11px;
+}
+img {
+  max-width: 100%;
+}
+@media print {
+  @page {
+    margin: 0.55in;
+  }
+  body {
+    max-width: none;
+  }
+  h1 {
+    break-after: avoid;
+  }
+  table, img {
+    break-inside: avoid;
+  }
+}
+</style>
+
+# 1. Overview of variancePartition
+
+The `variancePartition` framework provides a practical way to estimate how much
+gene expression variation is attributable to measured biological and technical
+factors. Rather than testing one contrast at a time, it fits a model for each
+gene and partitions the variation across terms such as cell type, donor
+identity, age, sex, batch, and residual variation.
+
+I interpret these estimates as variance attribution, not as evidence of
+causality. The results depend on the available metadata, the model formula, and
+the degree of confounding among variables. In this exercise I used
+`variancePartition` as a structured framework for asking which factors explain
+the dominant patterns of expression variation in the ImmVar data.
+
+# 2. ImmVar analysis
+
+I analyzed public ImmVar microarray expression data from CD4+ T cells and CD14+
+monocytes. The two GEO series were loaded as Bioconductor `ExpressionSet`
+objects, matched by shared Affymetrix probe identifiers, and combined into one
+expression matrix. The GEO metadata states that the expression values were
+processed using an RMA workflow and exported on a 2^ scale, so I transformed the
+matrix using `log2(pmax(raw_value, 1))` before QC, PCA, and modeling.
+
+```{r data-table}
+knitr::kable(report_metrics, caption = "Dataset and model input summary")
+```
+
+The model used for the full analysis was:
+
+```text
+~ age + (1 | cell_type) + (1 | sex) + (1 | batch) + (1 | individual_id)
+```
+
+Age was modeled as a numeric covariate. Cell type, sex, batch, and donor
+identity were modeled as variance components. I included batch as a technical
+covariate even though its global median contribution was low, because excluding
+batch could allow technical variation to be absorbed by biological variables.
+
+# 3. What I learned about gene expression biology
+
+The dominant modeled source of variation was cell type. Across filtered probes,
+`cell_type` explained a median of 48.52% of expression variance, while residual
+variation explained a median of 43.71%. Donor identity explained a smaller but
+detectable median fraction of variation, 5.18%. Age, sex, and batch had low
+genome-wide median variance, although specific genes still showed strong
+component-specific patterns.
+
+```{r variance-summary}
+knitr::kable(var_summary_display, caption = "Variance component summary")
+```
+
+```{r variance-plot, fig.cap="Variance explained by model component across genes."}
+knitr::include_graphics("results/figures/immvar_variancePartition_full_plot.png")
+```
+
+The large `cell_type` component is biologically expected because CD4+ T cells
+and CD14+ monocytes are distinct immune cell lineages with different
+transcriptional programs. Top cell-type-driven genes included `r cell_type_examples`,
+many of which are consistent with monocyte or myeloid biology. This gives me
+confidence that the model is capturing real immune cell identity signal rather
+than only technical structure.
+
+Donor identity explained less variation globally than cell type, but it still
+captured meaningful inter-individual heterogeneity. This suggests that, after
+accounting for the strong CD4 versus CD14 contrast, some genes remain influenced
+by donor-to-donor differences.
+
+Sex had a low genome-wide median contribution, but the top sex-driven genes were
+concentrated among sex-chromosome genes, including `r sex_examples`. I view this
+as a useful positive-control signal: the median effect is small across all
+genes, but the model detects expected biology for genes where sex-linked
+variation should be visible.
+
+Residual variation remained large. This means the model explains major sources
+of variation, especially cell type, but it does not fully explain gene
+expression heterogeneity. The residual component may include measurement noise,
+unmodeled biology, cell-state differences, interaction effects, or probe-level
+technical variation.
+
+# 4. How I would apply this framework
+
+I would apply this framework to a multi-omic asthma or allergic disease cohort,
+which aligns well with the Bunyavanich Lab's focus on clinical phenotypes,
+environmental exposures, airway biology, and systems-level interpretation. For
+example, in a cohort with gene expression, genotype, methylation, microbiome,
+cell composition, clinical phenotype, exposure history, sex, age, batch, and
+repeated samples per individual, variancePartition could estimate how much
+expression variation is explained by each layer.
+
+This would help separate broad cellular composition effects from disease- or
+exposure-related transcriptional signals. It would also help identify genes or
+modules whose variation is driven by a biological factor of interest rather than
+by technical batch or individual baseline differences. In a multi-omic setting,
+the same logic could be extended to ask whether methylation modules, genotype
+effects, microbiome features, or environmental exposures explain measurable
+variation in airway or immune expression programs.
+
+# 5. Limitations and reproducibility
+
+This analysis is exploratory and depends on public GEO metadata. The data are
+microarray measurements rather than RNA-seq, and Affymetrix probe-to-gene
+mapping is not always one-to-one. Variance explained does not establish
+causality, and confounding among covariates can affect interpretation. I
+therefore focused on broad, defensible patterns rather than overinterpreting
+individual genes.
+
+A technical caveat is that random-effect variance estimates for factors with
+only two levels, such as cell_type and sex in this analysis, can be less stable
+because there is limited information for estimating between-level variance. I
+followed the variancePartition framework for consistency, but interpreted these
+components cautiously.
+
+The full analysis is implemented in:
+
+```text
+variancePartitian-exercise.R
+```
+
+The full variancePartition result is cached at:
+
+```text
+results/tables/immvar_variancePartition_full.rds
+```
+
+Tables and figures used in this report are generated from the script and stored
+under `results/tables` and `results/figures`.
