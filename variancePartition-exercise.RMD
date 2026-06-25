@@ -113,7 +113,7 @@ knitr::kable(
 The full reproducible analysis is implemented in:
 
 ```text
-variancePartitian-exercise.R
+variancePartition-exercise.R
 ```
 
 The script performs the following steps:

@@ -27,7 +27,9 @@ fmt_pct <- function(x) sprintf("%.2f%%", x)
 
 fmt_number <- function(x) {
   vapply(x, function(value) {
-    if (is.na(value)) return(NA_character_)
+    if (is.na(value)) {
+      return(NA_character_)
+    }
     if (abs(value - round(value)) < 1e-10) {
       return(format(round(value), big.mark = ",", scientific = FALSE, trim = TRUE))
     }
@@ -104,6 +106,68 @@ table {
   font-size: 11px;
   width: 100%;
 }
+.table-caption {
+  font-size: 10.5px;
+  text-align: center;
+  margin-top: 3px;
+  margin-bottom: 8px;
+  color: #333333;
+}
+.figure-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin: 0 0 14px 0;
+}
+.figure-panel {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+}
+.figure-frame {
+  height: 285px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.figure-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
+}
+.figure-caption {
+  font-size: 10.5px;
+  text-align: center;
+  margin-top: 4px;
+  color: #333333;
+}
+.source-files {
+  columns: 2;
+  column-gap: 22px;
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+.source-files li {
+  break-inside: avoid;
+  margin-bottom: 1px;
+}
+.references {
+  font-size: 10.5px;
+}
+.references li {
+  margin-bottom: 3px;
+}
+.citation-ref {
+  color: #1a5fd0;
+  font-weight: 700;
+  text-decoration: none;
+}
+.page-break {
+  break-before: page;
+  page-break-before: always;
+}
 th, td {
   padding: 4px 6px !important;
 }
@@ -117,44 +181,86 @@ img {
   @page {
     margin: 0.55in;
   }
+  a[href]::after {
+    content: "" !important;
+  }
+  .citation-ref {
+    color: #1a5fd0 !important;
+    font-weight: 700 !important;
+  }
   body {
     max-width: none;
   }
   h1 {
     break-after: avoid;
   }
-  table, img {
+  table, img, .figure-row {
     break-inside: avoid;
   }
 }
 </style>
 
-# 1. Overview of variancePartition
+# 1. Overview of dataset and variancePartition
 
 The `variancePartition` framework provides a practical way to estimate how much
 gene expression variation is attributable to measured biological and technical
-factors. Rather than testing one contrast at a time, it fits a model for each
-gene and partitions the variation across terms such as cell type, donor
-identity, age, sex, batch, and residual variation.
+factors. Rather than focusing only on individual differential-expression
+contrasts, it fits a model for each gene and partitions the variation across
+terms such as cell type, donor identity, age, sex, batch, and residual
+variation.
 
-I interpret these estimates as variance attribution, not as evidence of
-causality. The results depend on the available metadata, the model formula, and
-the degree of confounding among variables. In this exercise I used
-`variancePartition` as a structured framework for asking which factors explain
-the dominant patterns of expression variation in the ImmVar data.
+The ImmVar data used here are public microarray expression data from CD4+ T
+cells and CD14+ monocytes purified from PBMCs collected from healthy
+individuals. This is not a disease case-control dataset, so I interpreted the
+analysis as a study of baseline immune-cell expression variation rather than
+disease-associated expression change.
+
+I treat these estimates as a way to describe how much expression variation is
+linked to each factor, not as proof of causality. The results depend on the
+available metadata, the model formula, and the degree of confounding among
+variables. In this exercise I used `variancePartition` as a structured
+framework for asking which factors explain the dominant patterns of expression
+variation in the ImmVar data.
 
 # 2. ImmVar analysis
 
-I analyzed public ImmVar microarray expression data from CD4+ T cells and CD14+
-monocytes. The two GEO series were loaded as Bioconductor `ExpressionSet`
-objects, matched by shared Affymetrix probe identifiers, and combined into one
+I analyzed the two GEO series as Bioconductor `ExpressionSet` objects, matched
+them by shared Affymetrix probe identifiers, and combined them into one
 expression matrix. The GEO metadata states that the expression values were
 processed using an RMA workflow and exported on a 2^ scale, so I transformed the
 matrix using `log2(pmax(raw_value, 1))` before QC, PCA, and modeling.
 
 ```{r data-table}
-knitr::kable(report_metrics, caption = "Dataset and model input summary")
+knitr::kable(report_metrics)
 ```
+
+<div class="table-caption">Table 1. Dataset and model input summary.</div>
+
+Before modeling, I used targeted QC checks to verify the inputs needed for the
+mixed model rather than to perform a comprehensive quality-control study. Sample
+and probe counts confirmed that the CD4 and CD14 matrices were merged as
+expected (499 CD4+ T cell samples, 485 CD14+ monocyte samples, 984 total
+samples, and 21,727 probes before filtering). Missing-covariate checks defined
+which samples could be used in the model (46 samples were excluded because of
+missing model covariates, leaving 938 samples for modeling). Expression
+distributions checked that the log2 transformation produced a reasonable scale
+(Figure 1), and the PCA plot provided a visual check of broad cell-type
+structure (Figure 2) before interpreting variance components.
+
+<div class="figure-row">
+<div class="figure-panel">
+<div class="figure-frame">
+<img src="results/figures/immvar_expression_density.png" alt="Log2 expression density per sample">
+</div>
+<div class="figure-caption">Figure 1. Log2 expression density per sample.</div>
+</div>
+<div class="figure-panel">
+<div class="figure-frame">
+<img src="results/figures/immvar_pca_celltype.png" alt="PCA of expression colored by cell type">
+</div>
+<div class="figure-caption">Figure 2. PCA of expression colored by cell type.</div>
+</div>
+</div>
 
 The model used for the full analysis was:
 
@@ -162,102 +268,144 @@ The model used for the full analysis was:
 ~ age + (1 | cell_type) + (1 | sex) + (1 | batch) + (1 | individual_id)
 ```
 
-Age was modeled as a numeric covariate. Cell type, sex, batch, and donor
-identity were modeled as variance components. I included batch as a technical
-covariate even though its global median contribution was low, because excluding
-batch could allow technical variation to be absorbed by biological variables.
+I chose these model terms to cover biological (`cell_type`), subject-level
+(`individual_id`), technical (`batch`), and demographic (`age`, `sex`) sources
+of variation. Cell type represents the CD4+ T cell versus CD14+ monocyte lineage
+difference. Donor identity accounts for the fact that samples from the same
+person may be more similar to each other, and that different people can have
+different baseline expression levels. I included batch even though its median
+contribution across all modeled probes was low in this analysis (0.00%; mean
+0.02%), because excluding batch could allow technical variation to be absorbed
+by biological variables.
 
 # 3. What I learned about gene expression biology
 
-The dominant modeled source of variation was cell type. Across filtered probes,
+Among the factors included in the model, cell type explained the largest share
+of gene expression variation. In the genome-wide summary of modeled probes,
 `cell_type` explained a median of 48.52% of expression variance, while residual
 variation explained a median of 43.71%. Donor identity explained a smaller but
 detectable median fraction of variation, 5.18%. Age, sex, and batch had low
-genome-wide median variance, although specific genes still showed strong
-component-specific patterns.
+median variance (0.04%, 0.00%, and 0.00%, respectively). These median values
+describe the overall pattern, but they do not mean that age, sex, or batch is
+unimportant for every individual gene. I return to this point below using the
+sex component as an example.
 
-The PCA result also supported this interpretation: the first principal component
-separated CD4+ T cells from CD14+ monocytes, consistent with cell type being the
-largest modeled source of expression variation.
-
-```{r pca-celltype, fig.cap="PCA of expression colored by cell type."}
-knitr::include_graphics("results/figures/immvar_pca_celltype.png")
-```
+The PCA plot in Figure 2 also supported this interpretation: the first principal
+component separated CD4+ T cells from CD14+ monocytes, consistent with cell type
+being the largest factor in this analysis.
 
 ```{r variance-summary}
-knitr::kable(var_summary_display, caption = "Variance component summary")
+knitr::kable(var_summary_display)
 ```
 
-```{r variance-plot, fig.cap="Variance explained by model component across genes."}
+<div class="table-caption">Table 2. Variance component summary.</div>
+
+```{r variance-plot, fig.cap="Figure 3. Variance explained by model component across genes.", out.width="78%"}
 knitr::include_graphics("results/figures/immvar_variancePartition_full_plot.png")
 ```
 
 The large `cell_type` component is biologically expected because CD4+ T cells
 and CD14+ monocytes are distinct immune cell lineages with different
-transcriptional programs. Top cell-type-driven genes included `r cell_type_examples`,
-many of which are consistent with monocyte or myeloid biology. This gives me
-confidence that the model is capturing real immune cell identity signal rather
-than only technical structure.
+transcriptional programs. Examples among the top cell-type-driven genes
+included S100A9<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000163220-S100A9">[A]</a></sup>,
+CSF3R<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000119535-CSF3R">[B]</a></sup>,
+TLR8<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000101916-TLR8">[C]</a></sup>,
+MNDA<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000163563-MNDA">[D]</a></sup>,
+LILRB2<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000131042-LILRB2">[E]</a></sup>,
+CD33<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000105383-CD33">[F]</a></sup>,
+FCN1<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000085265-FCN1">[G]</a></sup>,
+and CD68<sup><a class="citation-ref" href="https://www.proteinatlas.org/ENSG00000129226-CD68">[H]</a></sup>. Several of these genes are
+consistent with monocyte, granulocyte, macrophage, or broader myeloid biology.
+I interpret this as a biological plausibility check rather than as a formal
+gene-set enrichment result. This suggests that the model is detecting real
+biological differences between CD4+ T cells and CD14+ monocytes, not just
+technical artifacts.
 
-Donor identity explained less variation globally than cell type, but it still
-captured meaningful inter-individual heterogeneity. This suggests that, after
-accounting for the strong CD4 versus CD14 contrast, some genes remain influenced
-by donor-to-donor differences.
+Donor identity explained less variation overall than cell type, but it still
+captured detectable person-to-person expression differences. Its
+median and mean variance explained were 5.18% and 7.99%, respectively, and
+2,220 probes had more than 20% of their expression variation attributed to
+`individual_id`. This suggests that, after accounting for the strong CD4 versus
+CD14 contrast, a subset of genes remains influenced by donor-to-donor
+differences.
 
-Sex had a low genome-wide median contribution, but the top sex-driven genes were
-concentrated among sex-chromosome genes, including `r sex_examples`. I view this
-as a useful positive-control signal: the median effect is small across all
-genes, but the model detects expected biology for genes where sex-linked
-variation should be visible.
+Sex had a low median contribution across the modeled probes (0.00%; mean
+0.22%), but the top sex-driven genes were concentrated among sex-chromosome
+genes, including `r sex_examples`. For these examples, the sex-attributed
+variance fractions ranged from 87.85% to 67.47% in the order listed. This is
+reassuring because the model detects sex-linked genes in the sex component,
+which is exactly the kind of pattern we would expect.
 
-Residual variation remained large. This means the model explains major sources
-of variation, especially cell type, but it does not fully explain gene
-expression heterogeneity. The residual component may include measurement noise,
-unmodeled biology, cell-state differences, interaction effects, or probe-level
-technical variation.
+Residual variation remained large (median 43.71%; mean 44.46%). This means the
+factors included in the model, especially cell type, explain major expression
+patterns but do not explain all expression differences across samples. The residual
+component is the remaining variation not assigned to the modeled factors; it
+may include measurement noise, unmodeled biology, cell-state differences,
+interaction effects, or probe-level technical variation.
+
+Overall, the main biological result from this healthy-donor ImmVar analysis is
+that baseline immune-cell expression variation is dominated by cell lineage.
+CD4+ T cells and CD14+ monocytes show distinct transcriptional programs, while
+donor identity adds a smaller but measurable layer of person-to-person
+variation. This is a different type of biological conclusion from a disease
+case-control analysis: the result is about healthy immune variation and cell
+identity, not about asthma or another disease phenotype.
 
 # 4. How I would apply this framework
 
 My biological question would be: in asthma or allergic disease, how much airway
 or immune gene expression heterogeneity is driven by disease phenotype and
-environmental exposure, compared with cell composition, donor baseline
-differences, and technical batch?
+environmental exposure, compared with cell composition, person-to-person
+baseline expression differences, and technical batch?
 
 I would apply this framework to a multi-omic asthma or allergic disease cohort,
-which aligns well with the Bunyavanich Lab's focus on clinical phenotypes,
-environmental exposures, airway biology, and systems-level interpretation. For
+which aligns well with your lab's focus on clinical phenotypes, environmental
+exposures, airway biology, and integrating clinical and multi-omic data. For
 example, in a cohort with gene expression, genotype, methylation, microbiome,
 cell composition, clinical phenotype, exposure history, sex, age, batch, and
-repeated samples per individual, variancePartition could estimate how much
-expression variation is explained by each layer.
+repeated samples per individual, variancePartition could estimate how much each
+data type or clinical factor contributes to expression variation.
 
-This would help separate broad cellular composition effects from disease- or
-exposure-related transcriptional signals. It would also help identify genes or
-modules whose variation is driven by a biological factor of interest rather than
-by technical batch or individual baseline differences. In a multi-omic setting,
-the same logic could be extended to ask whether methylation modules, genotype
-effects, microbiome features, or environmental exposures explain measurable
-variation in airway or immune expression programs.
+This would help distinguish expression differences caused by cell composition
+from those more directly related to disease status or environmental exposure. It
+would also help identify individual genes, or groups of genes that vary
+together, whose variation is driven by a biological factor of interest rather
+than by technical batch or person-to-person baseline expression differences.
+With multi-omic data, I could use the same framework to estimate how much airway
+or immune gene expression variation is explained by methylation patterns,
+genotype, microbiome features, or environmental exposures.
 
 # 5. Limitations and reproducibility
 
 This analysis is exploratory and depends on public GEO metadata. The data are
 microarray measurements rather than RNA-seq, and Affymetrix probe-to-gene
-mapping is not always one-to-one. Variance explained does not establish
-causality, and confounding among covariates can affect interpretation. I
-therefore focused on broad, defensible patterns rather than overinterpreting
+mapping is not always one-to-one. The percentages from variancePartition show
+which factors are associated with expression variation, but they do not prove
+causality. Also, if covariates are correlated with each other, the attribution
+of variance can be harder to interpret. For this reason, I focused on broad and
+biologically defensible patterns rather than making strong claims about
 individual genes.
 
-A technical caveat is that random-effect variance estimates for factors with
-only two levels, such as cell_type and sex in this analysis, can be less stable
-because there is limited information for estimating between-level variance. I
-followed the variancePartition framework for consistency, but interpreted these
-components cautiously.
+I also interpreted component-specific top genes cautiously. For example, several
+Y chromosome genes, including DDX3Y, UTY, and RPS4Y1, appeared among the top
+batch-associated genes; their batch-attributed variance values were 18.53%,
+18.27%, and 11.73%, respectively. Since the metadata showed some imbalance
+between batch and sex, especially in batch 5 among model-used samples (140
+female and 57 male samples; 71.1% female), I interpreted this as partial
+batch-sex confounding rather than as a biological batch effect on Y-linked
+genes.
+
+One technical limitation is that certain factors, such as cell_type (CD4+ T
+cells vs CD14+ monocytes) and sex (Female vs Male), have only two levels. For
+such binary categorical variables, the estimated variance (random-effect
+variance) can be less stable because the model has limited information about
+variation between groups. I followed the variancePartition framework for
+consistency, but interpreted these components cautiously.
 
 The full analysis is implemented in:
 
 ```text
-variancePartitian-exercise.R
+variancePartition-exercise.R
 ```
 
 The full variancePartition result is cached at:
@@ -267,4 +415,28 @@ results/tables/immvar_variancePartition_full.rds
 ```
 
 Tables and figures used in this report are generated from the script and stored
-under `results/tables` and `results/figures`.
+under `results/tables` and `results/figures`. Key source files include:
+
+<ul class="source-files">
+<li><code>immvar_qc_summary.csv</code></li>
+<li><code>immvar_model_sample_exclusion_summary.csv</code></li>
+<li><code>immvar_variance_component_summary.csv</code></li>
+<li><code>immvar_top20_genes_by_cell_type.csv</code></li>
+<li><code>immvar_top20_genes_by_batch.csv</code></li>
+<li><code>immvar_top20_genes_by_sex.csv</code></li>
+<li><code>immvar_pca_celltype.png</code></li>
+<li><code>immvar_variancePartition_full_plot.png</code></li>
+</ul>
+
+# References
+
+<ul class="references">
+<li><span class="citation-ref">[A]</span> Human Protein Atlas. S100A9 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000163220-S100A9</li>
+<li><span class="citation-ref">[B]</span> Human Protein Atlas. CSF3R protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000119535-CSF3R</li>
+<li><span class="citation-ref">[C]</span> Human Protein Atlas. TLR8 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000101916-TLR8</li>
+<li><span class="citation-ref">[D]</span> Human Protein Atlas. MNDA protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000163563-MNDA</li>
+<li><span class="citation-ref">[E]</span> Human Protein Atlas. LILRB2 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000131042-LILRB2</li>
+<li><span class="citation-ref">[F]</span> Human Protein Atlas. CD33 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000105383-CD33</li>
+<li><span class="citation-ref">[G]</span> Human Protein Atlas. FCN1 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000085265-FCN1</li>
+<li><span class="citation-ref">[H]</span> Human Protein Atlas. CD68 protein expression summary. https&#58;//www.proteinatlas.org/ENSG00000129226-CD68</li>
+</ul>

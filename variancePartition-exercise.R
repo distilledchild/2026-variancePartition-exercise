@@ -3,6 +3,7 @@ library(Biobase)
 library(variancePartition)
 library(tidyverse)
 
+# func0: changed from hardcoding
 get_script_dir <- function() {
     script_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
     if (length(script_arg) > 0) {
@@ -11,6 +12,7 @@ get_script_dir <- function() {
     }
 
     frame_files <- vapply(sys.frames(), function(frame) {
+        # Use source() metadata when the script is run from another R session.
         if (!is.null(frame$ofile)) {
             frame$ofile
         } else {
@@ -22,15 +24,23 @@ get_script_dir <- function() {
         return(dirname(normalizePath(frame_files[[1]], mustWork = TRUE)))
     }
 
-    if (file.exists("variancePartitian-exercise.R")) {
+    if (file.exists("variancePartition-exercise.R")) {
         return(getwd())
     }
 
-    stop("Run this script from the variancePartitian-exercise project directory.")
+    parent_project_dir <- file.path(getwd(), "variancePartition-exercise")
+    parent_project_script <- file.path(parent_project_dir, "variancePartition-exercise.R")
+    if (file.exists(parent_project_script)) {
+        return(normalizePath(parent_project_dir, mustWork = TRUE))
+    }
+
+    stop("Run this script from the variancePartition-exercise project directory.")
 }
 
 project_dir <- get_script_dir()
 setwd(project_dir)
+# checking again
+getwd()
 
 # create directory
 dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
@@ -199,6 +209,7 @@ meta_all <- meta_all[colnames(expr_all_raw), , drop = FALSE]
 stopifnot(identical(colnames(expr_all_raw), rownames(meta_all)))
 stopifnot(all(is.finite(expr_all_raw)))
 
+# Matches the response Rmd statement: RMA workflow exported on a 2^ scale.
 # GEO reports the submitted matrix as RMA-normalized output on a 2^ scale.
 # Convert to log2 scale before QC, PCA, and variancePartition modeling.
 # A very small number of background-corrected values are < 1, so floor them
@@ -240,7 +251,7 @@ individual_cell_counts %>% head(10)
 # gene_assignment contains gene symbols and descriptions; extract a
 # first-pass gene symbol for reporting and interpretation.
 
-# func2:
+# func2: Extract the first gene symbol from the Affymetrix gene_assignment annotation.
 extract_first_gene_symbol <- function(gene_assignment) {
     gene_symbol <- stringr::str_match(gene_assignment, " // ([^/]+) //")[, 2]
     stringr::str_trim(gene_symbol)
@@ -344,6 +355,14 @@ expr_distribution_summary <- tibble::tibble(
 )
 
 expr_distribution_summary
+#   statistic value
+#   <chr>     <dbl>
+# 1 min        0
+# 2 q1         5.86
+# 3 median     7.05
+# 4 mean       7.13
+# 5 q3         8.29
+# 6 max       14.6
 write_csv(expr_distribution_summary, "results/tables/immvar_expression_distribution_summary.csv")
 
 ###################################################################
@@ -392,7 +411,6 @@ pct_var <- round(100 * summary(pca_result)$importance[2, 1:3], 1)
 p_pca_cell <- ggplot(pca_df, aes(x = PC1, y = PC2, color = cell_type)) +
     geom_point(alpha = 0.6, size = 1.5) +
     labs(
-        title = "PCA of Expression - colored by Cell Type",
         x = paste0("PC1 (", pct_var[1], "%)"),
         y = paste0("PC2 (", pct_var[2], "%)"),
         color = "Cell Type"
@@ -402,7 +420,6 @@ p_pca_cell <- ggplot(pca_df, aes(x = PC1, y = PC2, color = cell_type)) +
 p_pca_batch <- ggplot(pca_df, aes(x = PC1, y = PC2, color = batch)) +
     geom_point(alpha = 0.6, size = 1.5) +
     labs(
-        title = "PCA of Expression - colored by Batch",
         x = paste0("PC1 (", pct_var[1], "%)"),
         y = paste0("PC2 (", pct_var[2], "%)"),
         color = "Batch"
@@ -550,14 +567,12 @@ summary(meta_model[, c("cell_type", "sex", "age", "batch", "individual_id")])
 # lme4::findbars() now warns because it moved to reformulas, and
 # variancePartition treats the warning as an initial model failure.
 
-# func3:
-# Detect whether a formula contains random-effect terms such as (1 | batch).
+# func3: Detect whether a formula contains random-effect terms such as (1 | batch).
 patched_is_mixed_model_formula <- function(formula) {
     length(reformulas::findbars(stats::as.formula(formula))) > 0
 }
 
-# func4:
-# Replace variancePartition's internal mixed-model detector with the compatible version above.
+# func4: Replace variancePartition's internal mixed-model detector with the compatible version above.
 patch_variancepartition_lme4_compat <- function() {
     if (!requireNamespace("reformulas", quietly = TRUE)) {
         return(invisible(FALSE))
@@ -743,3 +758,45 @@ if (exists("var_part_full")) {
     ggsave("results/figures/immvar_variance_violin_all.pdf", p_violin, width = 8, height = 5)
     ggsave("results/figures/immvar_variance_violin_all.png", p_violin, width = 8, height = 5, dpi = 200)
 }
+# === Top 20 genes by cell_type ===
+#    probe_id gene_symbol chromosome cell_type
+# 1   7905571      S100A9       chr1 0.9952303
+# 2   7959834      GLT1D1      chr12 0.9949762
+# 3   7914950       CSF3R       chr1 0.9949345
+# 4   8134814       PILRA       chr7 0.9948672
+# 5   8039096      NLRP12      chr19 0.9948093
+
+# === Top 20 genes by individual_id ===
+#    probe_id  gene_symbol     chromosome individual_id
+# 1   7903765        GSTM1           chr1     0.8728841
+# 2   8071051 LOC100233156          chr21     0.8433484
+# 3   8071044 LOC100233156          chrUn     0.8356068
+# 4   8141791      POLR2J3           chr7     0.7640790
+# 5   8177120 LOC100233156           chrY     0.7392286
+
+# === Top 20 genes by batch ===
+#    probe_id gene_symbol chromosome      batch
+# 1   8100827         IGJ       chr4 0.33779605
+# 2   8176624       DDX3Y       chrY 0.18533809
+# 3   8177137         UTY       chrY 0.18272254
+# 4   7912136        UTS2       chr1 0.14852776
+# 5   8176375      RPS4Y1       chrY 0.11733316
+
+# === Top 20 genes by sex ===
+#    probe_id gene_symbol chromosome       sex
+# 1   8176384         ZFY       chrY 0.8785382
+# 2   8177232       KDM5D       chrY 0.8728417
+# 3   8176460        PRKY       chrY 0.8090769
+# 4   8176719      EIF1AY       chrY 0.7649694
+# 5   8176375      RPS4Y1       chrY 0.7158042
+# 6   8176730      RPS4Y2       chrY 0.7109053
+# 7   8177137         UTY       chrY 0.6835469
+# 8   8176698      TXLNGY       chrY 0.6747038
+
+# === Top 20 genes by age ===
+#    probe_id gene_symbol chromosome        age
+# 1   8054254        AFF3       chr2 0.10164974
+# 2   7925452       GREM2       chr1 0.09483945
+# 3   8092765      MB21D2       chr3 0.08506800
+# 4   7939383       PRR5L      chr11 0.06242253
+# 5   7952641    ARHGAP32      chr11 0.06111857
