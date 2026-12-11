@@ -84,7 +84,7 @@ dim(meta_cd4) # 499 44
 dim(meta_cd14) # 485 44
 
 colnames(meta_cd4)
-meta_cd4 %>% head(3)
+meta_cd4 %>% head(3) 
 meta_cd14 %>% head(3)
 
 # 0-3. feature/gene annotation: probe/gene annotation (row in expression data)
@@ -375,9 +375,10 @@ density_ymax <- max(vapply(density_list, function(d) max(d$y), numeric(1)))
 density_xlim <- range(vapply(density_list, function(d) range(d$x), numeric(2)))
 
 pdf("results/figures/immvar_expression_density.pdf", width = 8, height = 5)
+old_par <- par(mar = c(4.2, 4.2, 0.7, 0.8))
 plot(density_list[[1]],
     col = adjustcolor("grey50", 0.3), lwd = 0.3,
-    main = "Log2 Expression Density per Sample",
+    main = "",
     xlab = "log2 normalized expression",
     xlim = density_xlim,
     ylim = c(0, density_ymax * 1.05)
@@ -385,12 +386,14 @@ plot(density_list[[1]],
 for (i in 2:length(density_list)) {
     lines(density_list[[i]], col = adjustcolor("grey50", 0.3), lwd = 0.3)
 }
+par(old_par)
 dev.off()
 
 png("results/figures/immvar_expression_density.png", width = 1600, height = 1000, res = 200)
+old_par <- par(mar = c(4.2, 4.2, 0.7, 0.8))
 plot(density_list[[1]],
     col = adjustcolor("grey50", 0.3), lwd = 0.3,
-    main = "Log2 Expression Density per Sample",
+    main = "",
     xlab = "log2 normalized expression",
     xlim = density_xlim,
     ylim = c(0, density_ymax * 1.05)
@@ -398,6 +401,7 @@ plot(density_list[[1]],
 for (i in 2:length(density_list)) {
     lines(density_list[[i]], col = adjustcolor("grey50", 0.3), lwd = 0.3)
 }
+par(old_par)
 dev.off()
 
 # 5b-2. PCA colored by cell type and batch
